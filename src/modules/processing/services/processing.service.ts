@@ -17,6 +17,7 @@ import { getEnvConfig } from "@config/env";
 import { WorkerError } from "@shared/errors/WorkerError";
 
 // Util import
+import { buildProcessorCommandArguments } from "@shared/utils/buildProcessorCommandArguments.util";
 import { DateHelpers } from "@shared/utils/dateHelper.util";
 import { getErrorMessage } from "@shared/utils/getErrorMessage.util";
 import {
@@ -209,8 +210,10 @@ class ProcessingService {
 
   private async imageExists(image: string): Promise<boolean> {
     const existingImageList = await this.docker.listImages();
-    return existingImageList.some(existingImage =>
-      existingImage.RepoTags?.includes(image),
+    return existingImageList.some(
+      existingImage =>
+        existingImage.RepoTags?.includes(image) ||
+        existingImage.RepoDigests?.includes(image),
     );
   }
 
@@ -381,16 +384,11 @@ class ProcessingService {
         this.fetchDatasetFile(processing),
       );
 
-      const params = [
-        {
-          key: processor.configuration.dataset_input_argument,
-          value: `${processor.configuration.dataset_input_value}/${processing.data.dataset.file.filename}`,
-        },
-        {
-          key: processor.configuration.dataset_output_argument,
-          value: processor.configuration.dataset_output_value,
-        },
-        ...processing.data.configuration,
+      const datasetArguments = [
+        `--${processor.configuration.dataset_input_argument}`,
+        `${processor.configuration.dataset_input_value}/${processing.data.dataset.file.filename}`,
+        `--${processor.configuration.dataset_output_argument}`,
+        processor.configuration.dataset_output_value,
       ];
 
       const environment = getSystemEnvironment();
@@ -435,12 +433,11 @@ class ProcessingService {
         },
         Cmd: [
           processor.configuration.command,
-          ...params.flatMap(
-            ({ key, value }: { key: string; value: string }) => [
-              `--${key}`,
-              value,
-            ],
-          ),
+          ...datasetArguments,
+          ...buildProcessorCommandArguments({
+            values: processing.data.configuration,
+            parameters: processor.configuration.parameters,
+          }),
         ],
       } as Docker.ContainerCreateOptions);
 
@@ -823,13 +820,6 @@ class ProcessingService {
     kind: OutputFileKind;
     fileData: IProcessingFileData;
   }): Promise<string> {
-    const uploadUrlByKind = {
-      result_file: processing.data.result_file?.upload_url,
-      metrics_file: processing.data.metrics_file?.upload_url,
-    } satisfies Partial<Record<OutputFileKind, string | null | undefined>>;
-
-    if (uploadUrlByKind[kind]) return uploadUrlByKind[kind]!;
-
     try {
       const { data } = await retry("@processing/GENERATE_UPLOAD", () =>
         this.context.api.client.post(

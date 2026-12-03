@@ -94,6 +94,12 @@ describe("Integration: ProcessingService against docker", () => {
     await expect(priv().imageExists(IDLE_IMAGE)).resolves.toBe(true);
   });
 
+  it("should recognise an image the docker daemon really has by its digest", async () => {
+    const { RepoDigests } = await docker.getImage(IDLE_IMAGE).inspect();
+
+    await expect(priv().imageExists(RepoDigests[0])).resolves.toBe(true);
+  });
+
   it("should reject an image the docker daemon does not have", async () => {
     await expect(
       priv().imageExists(`absent-${randomUUID()}:latest`),

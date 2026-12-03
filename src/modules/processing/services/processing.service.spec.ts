@@ -187,9 +187,22 @@ const makeProcessing = (dataOverrides: Record<string, unknown> = {}) => ({
         command: "run",
         output_result_file_glob_patterns: ["*.txt"],
         output_metrics_file_glob_patterns: ["*.json"],
+        parameters: [
+          { name: "c", type: "INTEGER" },
+          { name: "classifier", type: "MULTI_SELECT" },
+          { name: "use_gpu", type: "FLAG" },
+          { name: "save_models", type: "FLAG" },
+          { name: "in-arg", type: "FLAG" },
+          { name: "out-arg", type: "MULTI_SELECT" },
+        ],
       },
     },
-    configuration: [{ key: "c", value: "1" }],
+    configuration: [
+      { key: "c", value: "1" },
+      { key: "classifier", value: "RandomForest,KNN" },
+      { key: "use_gpu", value: "true" },
+      { key: "save_models", value: "false" },
+    ],
     dataset: {
       file: {
         filename: "ds.csv",
@@ -502,6 +515,16 @@ describe("Service: ProcessingService", () => {
       expect(m.docker.pull).not.toHaveBeenCalled();
     });
 
+    it("should not pull an image pinned by digest that already exists", async () => {
+      const image = `registry/tool@sha256:${"a".repeat(64)}`;
+      m.docker.listImages.mockResolvedValueOnce([
+        { RepoTags: ["registry/tool:latest"], RepoDigests: [image] },
+      ]);
+
+      await expect(priv().pullImage(image)).resolves.toBeUndefined();
+      expect(m.docker.pull).not.toHaveBeenCalled();
+    });
+
     it("should handle images without repo tags and pull when missing", async () => {
       m.docker.listImages.mockResolvedValueOnce([{}]);
       m.docker.pull.mockImplementationOnce((_img: string, cb: any) =>
@@ -705,7 +728,23 @@ describe("Service: ProcessingService", () => {
 
       await priv().startProcessing("p1");
 
-      expect(m.docker.createContainer).toHaveBeenCalled();
+      expect(m.docker.createContainer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          Cmd: [
+            "run",
+            "--in-arg",
+            "/in/ds.csv",
+            "--out-arg",
+            "/out",
+            "--c",
+            "1",
+            "--classifier",
+            "RandomForest",
+            "KNN",
+            "--use_gpu",
+          ],
+        }),
+      );
       expect(m.container.start).toHaveBeenCalled();
       expect(m.configMock.setConfigValue).toHaveBeenCalledWith(
         "container_id",
@@ -1217,35 +1256,34 @@ describe("Service: ProcessingService", () => {
   });
 
   describe("getUploadUrl", () => {
-    it("should reuse the existing upload url when present", async () => {
-      const processing = makeProcessing({
-        result_file: { upload_url: "http://existing" },
-      });
-
-      const result = await priv().getUploadUrl({
-        processing,
-        kind: "result_file",
-        fileData: {},
-      });
-
-      expect(result).toBe("http://existing");
-      expect(context.api.client.post).not.toHaveBeenCalled();
-    });
-
-    it("should reuse the existing metrics upload url when present", async () => {
-      const processing = makeProcessing({
-        metrics_file: { upload_url: "http://existing-metrics" },
-      });
-
-      const result = await priv().getUploadUrl({
-        processing,
+    it.for([
+      { kind: "result_file", existingFile: { upload_url: "http://existing" } },
+      {
         kind: "metrics_file",
-        fileData: {},
-      });
+        existingFile: { upload_url: "http://existing-metrics" },
+      },
+    ] as const)(
+      "should request a new $kind upload url even when one exists, so the url always matches the zip it uploads",
+      async ({ kind, existingFile }) => {
+        const fileData = { size: 10, md5_hash: "abc" };
+        context.api.client.post = vi.fn(async () => ({
+          data: { upload_url: "http://new" },
+        })) as never;
+        const processing = makeProcessing({ [kind]: existingFile });
 
-      expect(result).toBe("http://existing-metrics");
-      expect(context.api.client.post).not.toHaveBeenCalled();
-    });
+        const result = await priv().getUploadUrl({
+          processing,
+          kind,
+          fileData,
+        });
+
+        expect(result).toBe("http://new");
+        expect(context.api.client.post).toHaveBeenCalledWith(
+          `/worker/processing/${processing.data.id}/${kind}/generate_upload`,
+          fileData,
+        );
+      },
+    );
 
     it("should request a new upload url when none exists", async () => {
       context.api.client.post = vi.fn(async () => ({

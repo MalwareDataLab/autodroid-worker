@@ -1,8 +1,17 @@
 import fsSync from "node:fs";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 // Util import
 import { getStorageBasePath } from "@shared/utils/getStorageBasePath.util";
+import { getSystemStaticInfo } from "@shared/utils/getSystemStaticInfo.util";
 
 // Type import
 import type { AppContext } from "@shared/types/appContext.type";
@@ -54,6 +63,10 @@ const accessTokenResponse = () => ({
 });
 
 describe("Integration: AuthenticationService against a real ConfigurationManagerService", () => {
+  beforeAll(async () => {
+    await getSystemStaticInfo();
+  }, 60_000);
+
   beforeEach(() => {
     vi.clearAllMocks();
     removeRealConfig();
