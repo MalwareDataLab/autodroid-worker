@@ -23,19 +23,34 @@ const STDOUT_ONLY_COMMAND = "autodroid-e2e-stdout-only";
 
 type RecordedCall = { method: "GET" | "POST"; url: string; body?: unknown };
 
+type ProcessingParameterValue = { key: string; value: string };
+
+type ProcessorParameterDeclaration = {
+  name: string;
+  type: string;
+  true_value?: string | null;
+  false_value?: string | null;
+};
+
 const buildProcessingRecord = ({
   id,
   command,
   datasetPublicUrl,
+  parameterValues = [],
+  parameters = [],
+  resultFilePatterns = ["result.csv"],
 }: {
   id: string;
   command: string;
   datasetPublicUrl: string;
+  parameterValues?: ProcessingParameterValue[];
+  parameters?: ProcessorParameterDeclaration[];
+  resultFilePatterns?: string[];
 }): Processing =>
   ({
     id,
     status: "PENDING",
-    configuration: [],
+    configuration: parameterValues,
     dataset: {
       file: {
         filename: "dataset.csv",
@@ -54,9 +69,9 @@ const buildProcessingRecord = ({
         dataset_input_value: "/input",
         dataset_output_argument: "output",
         dataset_output_value: "/output",
-        output_result_file_glob_patterns: ["result.csv"],
+        output_result_file_glob_patterns: resultFilePatterns,
         output_metrics_file_glob_patterns: ["metrics.csv"],
-        parameters: [],
+        parameters,
       },
     },
     result_file: null,
@@ -252,6 +267,116 @@ describe("E2E: ProcessingService full pipeline against real docker and a real lo
       expect(postedUrls).not.toContain(
         `/worker/processing/${processingId}/failure`,
       );
+    } finally {
+      server.close();
+    }
+  }, 30000);
+
+  it("should pass each parameter to the real container in the form its type requires", async () => {
+    const processingId = `e2e-arguments-${randomUUID()}`;
+    const { server, baseUrl, uploads } = await createStubStorageServer({
+      datasetContent: "col_a,col_b\n1,2\n",
+    });
+
+    try {
+      const processingRecord = buildProcessingRecord({
+        id: processingId,
+        command: "run",
+        datasetPublicUrl: `${baseUrl}/dataset.csv`,
+        parameters: [
+          { name: "epochs", type: "INTEGER" },
+          { name: "use_gpu", type: "FLAG" },
+          { name: "save_models", type: "FLAG" },
+          { name: "classifier", type: "MULTI_SELECT" },
+          { name: "model_type", type: "SELECT" },
+          { name: "label", type: "STRING" },
+          { name: "rate", type: "FLOAT" },
+          {
+            name: "save_data",
+            type: "BOOLEAN",
+            true_value: "True",
+            false_value: "",
+          },
+          {
+            name: "use_early_stop",
+            type: "BOOLEAN",
+            true_value: "True",
+            false_value: "",
+          },
+          { name: "shuffle", type: "BOOLEAN" },
+          { name: "dense_layer_sizes_g", type: "INTEGER_LIST" },
+          { name: "perceptron_training_metric", type: "STRING_LIST" },
+        ],
+        parameterValues: [
+          { key: "epochs", value: "50" },
+          { key: "use_gpu", value: "true" },
+          { key: "save_models", value: "false" },
+          { key: "classifier", value: "RandomForest,KNN" },
+          { key: "model_type", value: "adversarial" },
+          { key: "label", value: "two words" },
+          { key: "rate", value: "-1e-7" },
+          { key: "save_data", value: "false" },
+          { key: "use_early_stop", value: "true" },
+          { key: "shuffle", value: "false" },
+          { key: "dense_layer_sizes_g", value: "512,-1,512" },
+          { key: "perceptron_training_metric", value: "accuracy,f1" },
+        ],
+        resultFilePatterns: ["arguments.txt"],
+      });
+      const { client } = buildStubApiClient({
+        processingRecord,
+        stubBaseUrl: baseUrl,
+      });
+
+      const service = new ProcessingService({
+        context: buildContext({
+          client,
+          workerName: `e2e-worker-${randomUUID()}`,
+        }),
+      });
+      activeServices.push(service);
+      const priv = service as unknown as Record<string, any>;
+
+      await service.dispatchProcessing(processingId);
+      await priv.currentProcess;
+      clearTimeout(priv.processTimeout);
+      await priv.processExecution(processingId);
+
+      const receivedArguments = await readZipEntry(
+        uploads["/upload/result"]!,
+        "arguments.txt",
+      );
+      expect(receivedArguments.split("\n")).toEqual([
+        "run",
+        "--input",
+        "/input/dataset.csv",
+        "--output",
+        "/output",
+        "--epochs",
+        "50",
+        "--use_gpu",
+        "--classifier",
+        "RandomForest",
+        "KNN",
+        "--model_type",
+        "adversarial",
+        "--label",
+        "two words",
+        "--rate=-1e-7",
+        "--save_data=",
+        "--use_early_stop",
+        "True",
+        "--shuffle",
+        "false",
+        "--dense_layer_sizes_g",
+        "512",
+        "-1",
+        "512",
+        "--perceptron_training_metric",
+        "accuracy",
+        "f1",
+        "",
+      ]);
     } finally {
       server.close();
     }
