@@ -187,4 +187,95 @@ describe("Util: buildProcessorCommandArguments", () => {
       ).toThrowError("Invalid value for parameter sizes.");
     },
   );
+
+  it.for([
+    {
+      value: "false,true,true",
+      expected: ["--attention_mode", "", "True", "True"],
+    },
+    { value: "true", expected: ["--attention_mode", "True"] },
+  ])(
+    "should send the declared text of each BOOLEAN_LIST item $value as its own value, an empty text included",
+    ({ value, expected }) => {
+      expect(
+        buildProcessorCommandArguments({
+          values: [{ key: "attention_mode", value }],
+          parameters: [
+            {
+              name: "attention_mode",
+              type: "BOOLEAN_LIST",
+              true_value: "True",
+              false_value: "",
+            },
+          ],
+        }),
+      ).toEqual(expected);
+    },
+  );
+
+  it("should send true and false for BOOLEAN_LIST items when the parameter declares no text of its own", () => {
+    expect(
+      buildProcessorCommandArguments({
+        values: [{ key: "attention_mode", value: "true,false" }],
+        parameters: [{ name: "attention_mode", type: "BOOLEAN_LIST" }],
+      }),
+    ).toEqual(["--attention_mode", "true", "false"]);
+  });
+
+  it.for([
+    {
+      parameter: { type: "MULTI_SELECT" },
+      value: "RandomForest,KNN",
+      expected: ["--sizes", "RandomForest,KNN"],
+    },
+    {
+      parameter: { type: "INTEGER_LIST" },
+      value: "512,256",
+      expected: ["--sizes", "512,256"],
+    },
+    {
+      parameter: { type: "FLOAT_LIST" },
+      value: "-1e-5,2",
+      expected: ["--sizes=-1e-5,2"],
+    },
+    {
+      parameter: { type: "STRING_LIST" },
+      value: "1:256,2:256",
+      expected: ["--sizes", "1:256,2:256"],
+    },
+    {
+      parameter: { type: "BOOLEAN_LIST", true_value: "on" },
+      value: "false,true",
+      expected: ["--sizes", "false,on"],
+    },
+    {
+      parameter: { type: "BOOLEAN_LIST", false_value: "" },
+      value: "false",
+      expected: ["--sizes="],
+    },
+  ])(
+    "should pass all items of the comma-joined $parameter.type value $value as one value",
+    ({ parameter, value, expected }) => {
+      expect(
+        buildProcessorCommandArguments({
+          values: [{ key: "sizes", value }],
+          parameters: [{ name: "sizes", is_comma_joined: true, ...parameter }],
+        }),
+      ).toEqual(expected);
+    },
+  );
+
+  it.for(["512,,256", ",512"])(
+    "should refuse the comma-joined value %j, so the processor never receives an empty item",
+    value => {
+      expect(() =>
+        buildProcessorCommandArguments({
+          values: [{ key: "sizes", value }],
+          parameters: [
+            { name: "sizes", type: "INTEGER_LIST", is_comma_joined: true },
+          ],
+        }),
+      ).toThrowError("Invalid value for parameter sizes.");
+    },
+  );
 });
