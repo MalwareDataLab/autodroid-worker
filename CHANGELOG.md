@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/MalwareDataLab/autodroid-worker/compare/v0.6.1...v0.7.0) (2026-12-04)
+
+
+### Features
+
+* **processing:** build typed processor arguments ([6f0bf0e](https://github.com/MalwareDataLab/autodroid-worker/commit/6f0bf0e836cd184265fe0f36bc04d2b3a5bbb872))
+
 ## [0.6.1](https://github.com/MalwareDataLab/autodroid-worker/compare/v0.6.0...v0.6.1) (2026-10-17)
 
 
