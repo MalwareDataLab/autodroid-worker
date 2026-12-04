@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/MalwareDataLab/autodroid-worker/compare/v0.7.0...v0.8.0) (2026-12-04)
+
+
+### Features
+
+* **processing:** send boolean lists and comma-joined list arguments ([b7abf0e](https://github.com/MalwareDataLab/autodroid-worker/commit/b7abf0eafff5204596a8df5c76970a4d25c9e905))
+
 ## [0.7.0](https://github.com/MalwareDataLab/autodroid-worker/compare/v0.6.1...v0.7.0) (2026-12-04)
 
 
