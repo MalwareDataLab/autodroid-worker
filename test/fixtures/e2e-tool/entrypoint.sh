@@ -8,6 +8,8 @@ fi
 
 mkdir -p /output
 
+printf '%s\n' "$@" > /output/arguments.txt
+
 echo "synthetic-result-row-1,synthetic-result-row-2" > /output/result.csv
 echo "synthetic-metric-row-1,synthetic-metric-row-2" > /output/metrics.csv
 
