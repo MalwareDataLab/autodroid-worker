@@ -5,6 +5,7 @@ type ProcessorParameterDeclaration = {
   type: string;
   true_value?: string | null;
   false_value?: string | null;
+  is_comma_joined?: boolean | null;
 };
 
 const MULTI_SELECT_VALUE_SEPARATOR = ",";
@@ -14,18 +15,26 @@ const VALUE_LIST_PARAMETER_TYPES = [
   "INTEGER_LIST",
   "FLOAT_LIST",
   "STRING_LIST",
+  "BOOLEAN_LIST",
 ];
 
 const NEGATIVE_NUMBER_ARGUMENT_PATTERN = /^-(\d+|\d*\.\d+)$/;
 
-const isValueListItemReadable = (item: string) =>
-  item !== "" &&
-  (!item.startsWith("-") || NEGATIVE_NUMBER_ARGUMENT_PATTERN.test(item));
+const isSeparateValueReadable = (text: string) =>
+  !text.startsWith("-") || NEGATIVE_NUMBER_ARGUMENT_PATTERN.test(text);
 
 const toArgumentWithValue = (argument: string, value: string) =>
   value === "" || value.startsWith("-")
     ? [`${argument}=${value}`]
     : [argument, value];
+
+const toDeclaredBooleanText = (
+  parameter: ProcessorParameterDeclaration,
+  value: string,
+) =>
+  value === "true"
+    ? (parameter.true_value ?? "true")
+    : (parameter.false_value ?? "false");
 
 const buildProcessorCommandArguments = ({
   values,
@@ -43,18 +52,30 @@ const buildProcessorCommandArguments = ({
     if (parameter?.type === "BOOLEAN")
       return toArgumentWithValue(
         argument,
-        value === "true"
-          ? (parameter.true_value ?? "true")
-          : (parameter.false_value ?? "false"),
+        toDeclaredBooleanText(parameter, value),
       );
 
     if (parameter && VALUE_LIST_PARAMETER_TYPES.includes(parameter.type)) {
       const items = value.split(MULTI_SELECT_VALUE_SEPARATOR);
 
-      if (!items.every(isValueListItemReadable))
+      if (items.includes(""))
         throw new Error(`Invalid value for parameter ${key}.`);
 
-      return [argument, ...items];
+      const texts =
+        parameter.type === "BOOLEAN_LIST"
+          ? items.map(item => toDeclaredBooleanText(parameter, item))
+          : items;
+
+      if (parameter.is_comma_joined)
+        return toArgumentWithValue(
+          argument,
+          texts.join(MULTI_SELECT_VALUE_SEPARATOR),
+        );
+
+      if (!texts.every(isSeparateValueReadable))
+        throw new Error(`Invalid value for parameter ${key}.`);
+
+      return [argument, ...texts];
     }
 
     return toArgumentWithValue(argument, value);
