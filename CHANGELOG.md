@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/MalwareDataLab/autodroid-worker/compare/v0.8.0...v0.8.1) (2026-12-08)
+
+
+### Performance Improvements
+
+* **processing:** start runs without a fixed wait and report freed slots at once ([d3c554c](https://github.com/MalwareDataLab/autodroid-worker/commit/d3c554c3b2086197e1abb66f58983a4ebeb0052d))
+
 ## [0.8.0](https://github.com/MalwareDataLab/autodroid-worker/compare/v0.7.0...v0.8.0) (2026-12-04)
 
 
