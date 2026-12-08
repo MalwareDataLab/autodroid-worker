@@ -448,12 +448,16 @@ class ProcessingService {
           "container_id",
           container.id,
         );
-
-        await sleep(5000);
       } catch (error) {
         await container.remove({ force: true });
         throw error;
       }
+
+      await retry("@processing/REPORT_PROCESSING_PROGRESS", () =>
+        this.context.api.client.post(
+          `/worker/processing/${processingId}/progress`,
+        ),
+      );
     } catch (error) {
       await this.handleFailure({
         processingId,
@@ -998,6 +1002,8 @@ class ProcessingService {
       });
 
       logger.info(`✅ Processing id ${processingId} succeeded.`);
+
+      await this.reportStatus(await this.getCurrentProcessingIds());
     } catch (error) {
       WorkerError.make({
         key: "@processing_service_handle_success/FAIL_TO_HANDLE_SUCCESS",
@@ -1049,6 +1055,8 @@ class ProcessingService {
       );
 
       logger.info(`❌ Processing id ${processingId} failed. ${reason}`);
+
+      await this.reportStatus(await this.getCurrentProcessingIds());
     } catch (error) {
       WorkerError.make({
         key: "@processing_service_handle_failure/FAIL_TO_HANDLE_FAILURE",

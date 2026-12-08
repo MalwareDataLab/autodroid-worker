@@ -176,12 +176,18 @@ const readZipEntry = async (zipBuffer: Buffer, entryName: string) => {
   return stdout;
 };
 
+type EmittedEvent = { event: string; payload: unknown };
+
+const BACKGROUND_LOOP_DELAY_MS = 60 * 60 * 1000;
+
 const buildContext = ({
   client,
   workerName,
+  emittedEvents = [],
 }: {
   client: unknown;
   workerName: string;
+  emittedEvents?: EmittedEvent[];
 }) =>
   ({
     authentication: {
@@ -196,12 +202,23 @@ const buildContext = ({
       socket: {
         on: () => undefined,
         once: () => undefined,
-        emit: () => undefined,
+        emit: (event: string, payload: unknown) => {
+          emittedEvents.push({ event, payload });
+        },
       },
       getIsConnected: () => true,
     },
     configurationManager: {},
   }) as unknown as AppContext;
+
+const waitForToolContainerExit = async (
+  priv: Record<string, any>,
+  processingId: string,
+) => {
+  await priv.docker
+    .getContainer(priv.generateContainerName(processingId))
+    .wait();
+};
 
 describe("E2E: ProcessingService full pipeline against real docker and a real local stub", () => {
   let activeServices: ProcessingService[] = [];
@@ -226,6 +243,7 @@ describe("E2E: ProcessingService full pipeline against real docker and a real lo
         command: "run",
         datasetPublicUrl: `${baseUrl}/dataset.csv`,
       });
+      const emittedEvents: EmittedEvent[] = [];
       const { client, calls } = buildStubApiClient({
         processingRecord,
         stubBaseUrl: baseUrl,
@@ -235,14 +253,22 @@ describe("E2E: ProcessingService full pipeline against real docker and a real lo
         context: buildContext({
           client,
           workerName: `e2e-worker-${randomUUID()}`,
+          emittedEvents,
         }),
       });
       activeServices.push(service);
       const priv = service as unknown as Record<string, any>;
+      priv.processDelay = BACKGROUND_LOOP_DELAY_MS;
 
       await service.dispatchProcessing(processingId);
       await priv.currentProcess;
       clearTimeout(priv.processTimeout);
+
+      expect(
+        calls.filter(call => call.method === "POST").map(call => call.url),
+      ).toEqual([`/worker/processing/${processingId}/progress`]);
+
+      await waitForToolContainerExit(priv, processingId);
       await priv.processExecution(processingId);
 
       const resultCsv = await readZipEntry(
@@ -267,6 +293,17 @@ describe("E2E: ProcessingService full pipeline against real docker and a real lo
       expect(postedUrls).not.toContain(
         `/worker/processing/${processingId}/failure`,
       );
+      expect(
+        emittedEvents.filter(emitted => emitted.event === "worker:status"),
+      ).toEqual([
+        {
+          event: "worker:status",
+          payload: expect.objectContaining({
+            status: "IDLE",
+            processing_ids: [],
+          }),
+        },
+      ]);
     } finally {
       server.close();
     }
@@ -336,10 +373,12 @@ describe("E2E: ProcessingService full pipeline against real docker and a real lo
       });
       activeServices.push(service);
       const priv = service as unknown as Record<string, any>;
+      priv.processDelay = BACKGROUND_LOOP_DELAY_MS;
 
       await service.dispatchProcessing(processingId);
       await priv.currentProcess;
       clearTimeout(priv.processTimeout);
+      await waitForToolContainerExit(priv, processingId);
       await priv.processExecution(processingId);
 
       const receivedArguments = await readZipEntry(
@@ -394,6 +433,7 @@ describe("E2E: ProcessingService full pipeline against real docker and a real lo
         command: FORCE_FAIL_COMMAND,
         datasetPublicUrl: `${baseUrl}/dataset.csv`,
       });
+      const emittedEvents: EmittedEvent[] = [];
       const { client, calls } = buildStubApiClient({
         processingRecord,
         stubBaseUrl: baseUrl,
@@ -403,13 +443,17 @@ describe("E2E: ProcessingService full pipeline against real docker and a real lo
         context: buildContext({
           client,
           workerName: `e2e-worker-${randomUUID()}`,
+          emittedEvents,
         }),
       });
       activeServices.push(service);
       const priv = service as unknown as Record<string, any>;
+      priv.processDelay = BACKGROUND_LOOP_DELAY_MS;
 
       await service.dispatchProcessing(processingId);
       await priv.currentProcess;
+      clearTimeout(priv.processTimeout);
+      await waitForToolContainerExit(priv, processingId);
       await priv.processExecution(processingId);
 
       const failureCall = calls.find(
@@ -428,6 +472,17 @@ describe("E2E: ProcessingService full pipeline against real docker and a real lo
       expect(postedUrls).not.toContain(
         `/worker/processing/${processingId}/success`,
       );
+      expect(
+        emittedEvents.filter(emitted => emitted.event === "worker:status"),
+      ).toEqual([
+        {
+          event: "worker:status",
+          payload: expect.objectContaining({
+            status: "IDLE",
+            processing_ids: [],
+          }),
+        },
+      ]);
     } finally {
       server.close();
     }
@@ -458,10 +513,12 @@ describe("E2E: ProcessingService full pipeline against real docker and a real lo
       });
       activeServices.push(service);
       const priv = service as unknown as Record<string, any>;
+      priv.processDelay = BACKGROUND_LOOP_DELAY_MS;
 
       await service.dispatchProcessing(processingId);
       await priv.currentProcess;
       clearTimeout(priv.processTimeout);
+      await waitForToolContainerExit(priv, processingId);
       await priv.processExecution(processingId);
 
       const capturedLog = await readZipEntry(
