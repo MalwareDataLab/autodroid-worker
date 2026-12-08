@@ -783,6 +783,47 @@ describe("Service: ProcessingService", () => {
       });
     });
 
+    it("should report progress right after the container started, without a fixed wait", async () => {
+      vi.spyOn(priv(), "getProcessing").mockResolvedValue(makeProcessing());
+      vi.spyOn(priv(), "pullImage").mockResolvedValue(undefined);
+      vi.spyOn(priv(), "fetchDatasetFile").mockResolvedValue("/path");
+      vi.spyOn(priv(), "startProcessingInterval").mockImplementation(() => {});
+
+      await priv().startProcessing("p1");
+
+      expect(context.api.client.post).toHaveBeenCalledTimes(1);
+      expect(context.api.client.post).toHaveBeenCalledWith(
+        "/worker/processing/p1/progress",
+      );
+      expect(m.container.start.mock.invocationCallOrder[0]).toBeLessThan(
+        context.api.client.post.mock.invocationCallOrder[0],
+      );
+      expect(
+        m.configMock.setConfigValue.mock.invocationCallOrder[0],
+      ).toBeLessThan(context.api.client.post.mock.invocationCallOrder[0]);
+      expect(m.sleep).not.toHaveBeenCalled();
+    });
+
+    it("should fail the processing when the first progress report fails", async () => {
+      vi.spyOn(priv(), "getProcessing").mockResolvedValue(makeProcessing());
+      vi.spyOn(priv(), "pullImage").mockResolvedValue(undefined);
+      vi.spyOn(priv(), "fetchDatasetFile").mockResolvedValue("/path");
+      vi.spyOn(priv(), "startProcessingInterval").mockImplementation(() => {});
+      const failure = vi
+        .spyOn(priv(), "handleFailure")
+        .mockResolvedValue(undefined);
+      context.api.client.post.mockRejectedValueOnce(
+        new Error("progress failed"),
+      );
+
+      await priv().startProcessing("p1");
+
+      expect(failure).toHaveBeenCalledWith({
+        processingId: "p1",
+        reason: "progress failed",
+      });
+    });
+
     it("should remove the container and fail when the start throws", async () => {
       vi.spyOn(priv(), "getProcessing").mockResolvedValue(makeProcessing());
       vi.spyOn(priv(), "pullImage").mockResolvedValue(undefined);
@@ -1417,6 +1458,33 @@ describe("Service: ProcessingService", () => {
       expect(cleanup).toHaveBeenCalled();
     });
 
+    it("should report the worker status right after the cleanup", async () => {
+      const cleanup = vi.spyOn(priv(), "cleanup").mockResolvedValue(undefined);
+      m.fsPromises.readdir.mockResolvedValue([]);
+      priv().status = "WORK";
+      priv().processCount = 1;
+
+      await priv().handleSuccess({ processingId: "p1" });
+
+      expect(context.webSocketClient.socket.emit).toHaveBeenCalledTimes(1);
+      expect(context.webSocketClient.socket.emit).toHaveBeenCalledWith(
+        "worker:status",
+        {
+          name: "worker",
+          status: "IDLE",
+          version: "1.0.0",
+          processing_ids: [],
+          telemetry: { cpu: 1 },
+        },
+      );
+      expect(cleanup.mock.invocationCallOrder[0]).toBeLessThan(
+        context.webSocketClient.socket.emit.mock.invocationCallOrder[0],
+      );
+      expect(m.logger.info).toHaveBeenCalledWith(
+        expect.stringContaining("Waiting for items"),
+      );
+    });
+
     it("should register an error when handling the success fails", async () => {
       vi.spyOn(priv(), "cleanup").mockResolvedValue(undefined);
       context.api.client.post = vi.fn(async () => {
@@ -1446,6 +1514,34 @@ describe("Service: ProcessingService", () => {
       expect(context.api.client.post).toHaveBeenCalledWith(
         "/worker/processing/p1/failure",
         { reason: "why" },
+      );
+    });
+
+    it("should report the worker status right after the cleanup and the failure report", async () => {
+      vi.spyOn(priv(), "getProcessingContainer").mockResolvedValue(null);
+      const cleanup = vi.spyOn(priv(), "cleanup").mockResolvedValue(undefined);
+      m.fsPromises.readdir.mockResolvedValue(["p2"]);
+      priv().status = "WORK";
+      priv().processCount = 2;
+
+      await priv().handleFailure({ processingId: "p1", reason: "why" });
+
+      expect(context.webSocketClient.socket.emit).toHaveBeenCalledTimes(1);
+      expect(context.webSocketClient.socket.emit).toHaveBeenCalledWith(
+        "worker:status",
+        {
+          name: "worker",
+          status: "WORK",
+          version: "1.0.0",
+          processing_ids: ["p2"],
+          telemetry: { cpu: 1 },
+        },
+      );
+      const statusOrder =
+        context.webSocketClient.socket.emit.mock.invocationCallOrder[0];
+      expect(cleanup.mock.invocationCallOrder[0]).toBeLessThan(statusOrder);
+      expect(context.api.client.post.mock.invocationCallOrder[0]).toBeLessThan(
+        statusOrder,
       );
     });
 
